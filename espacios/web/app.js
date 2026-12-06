@@ -3,11 +3,26 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
 
-const COLORES_TIPO = ['#8b7cf6', '#f39a4b', '#e96fa6', '#3fb3e6', '#29ad9c', '#c7a21f', '#7d8ea3', '#b86bd1'];
-const C = {
-  frontera: '#f2b705', expandido: '#2f6fe0', descartado: '#b3b9c1', solucion: '#179c55',
-  muerta: '#e2483d', vacia: '#8a929c', cursor: '#f59e0b', arista: '#d3d8de',
-};
+const COLORES_TIPO = ['#818cf8', '#fb923c', '#f472b6', '#22d3ee', '#34d399', '#facc15', '#94a3b8', '#c084fc'];
+const COLOR_ALG = { ucs: '#94a3b8', greedy: '#fb923c', astar: '#22d3ee', wastar: '#c084fc', blf: '#f472b6' };
+
+// Colores del tema actual: se leen de las variables CSS (estilos.css), así el canvas y el 3D
+// cambian junto con el resto de la página.
+const C = {};
+function leerColores() {
+  const s = getComputedStyle(document.documentElement);
+  const v = (n) => s.getPropertyValue(n).trim();
+  Object.assign(C, {
+    frontera: v('--frontera'), expandido: v('--expandido'), descartado: v('--descartado'),
+    solucion: v('--solucion'), muerta: v('--muerta'), vacia: v('--vacia'), cursor: v('--cursor'),
+    arista: v('--arista'), tenue: v('--tenue'), acento: v('--acento'), acento2: v('--acento-2'),
+    suelo: v('--c-suelo'), calle: v('--c-calle'), lote: v('--c-lote'), parque: v('--c-parque'),
+    lane: v('--c-lane'), rejilla: v('--c-rejilla'), borde3d: v('--c-borde3d'),
+    oscuro: document.documentElement.dataset.tema !== 'claro',
+  });
+}
+leerColores();
+
 const NOMBRE_NIVEL = { facil: 'Fácil (2D)', medio: 'Medio', dificil: 'Difícil', extremo: 'Extremo' };
 const NOMBRE_ALG = { ucs: 'UCS', greedy: 'Greedy', astar: 'A*', wastar: 'Weighted A*', blf: 'Bottom-Left-Fill' };
 const NOMBRE_H = { cero: 'h = 0', mochila: 'mochila', dl: 'h_DL', '-': '—' };
@@ -48,18 +63,42 @@ function origenActual() {
 
 // ------------------------------------------------------------------ escena 3D
 const contenedor = $('lienzo3d');
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(window.devicePixelRatio);
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setClearColor(0x000000, 0);          // el fondo degradado lo pone el CSS de #vista
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 contenedor.appendChild(renderer.domElement);
 const escena = new THREE.Scene();
-escena.background = new THREE.Color('#eef0f3');
 const camara = new THREE.PerspectiveCamera(38, 1, 0.1, 500);
 const controles = new OrbitControls(camara, renderer.domElement);
 controles.enableDamping = true;
-escena.add(new THREE.HemisphereLight(0xffffff, 0x9aa3ae, 2.2));
-const sol = new THREE.DirectionalLight(0xffffff, 1.8);
-sol.position.set(6, 12, 8);
-escena.add(sol);
+controles.autoRotateSpeed = 1.4;
+
+const luzAmbiente = new THREE.HemisphereLight(0xffffff, 0x222244, 1);
+const sol = new THREE.DirectionalLight(0xffffff, 2);
+sol.position.set(7, 14, 9);
+sol.castShadow = true;
+sol.shadow.mapSize.set(2048, 2048);
+Object.assign(sol.shadow.camera, { left: -14, right: 14, top: 14, bottom: -14, near: 1, far: 50 });
+sol.shadow.bias = -0.0004;
+const luzCian = new THREE.PointLight(0x22d3ee, 30, 40);
+luzCian.position.set(-9, 5, 8);
+const luzVioleta = new THREE.PointLight(0x8b5cf6, 30, 40);
+luzVioleta.position.set(9, 4, -8);
+escena.add(luzAmbiente, sol, luzCian, luzVioleta);
+
+function ajustarLuces() {
+  const osc = C.oscuro;
+  luzAmbiente.color.set(osc ? '#b9c7ff' : '#ffffff');
+  luzAmbiente.groundColor.set(osc ? '#161b38' : '#aab4d4');
+  luzAmbiente.intensity = osc ? 1.15 : 1.9;
+  sol.intensity = osc ? 2.3 : 2.6;
+  luzCian.intensity = osc ? 38 : 6;
+  luzVioleta.intensity = osc ? 34 : 6;
+}
 
 const gBase = new THREE.Group(), gVolumen = new THREE.Group(), gPiezas = new THREE.Group(), gMarcas = new THREE.Group();
 escena.add(gBase, gVolumen, gPiezas, gMarcas);
@@ -75,19 +114,41 @@ new ResizeObserver(redimensionar).observe(contenedor);
 function limpiar(grupo) {
   while (grupo.children.length) {
     const o = grupo.children.pop();
-    if (o.userData.propio) { o.geometry?.dispose(); o.material?.dispose(); }
+    if (o.userData.propio) o.geometry?.dispose();   // los materiales son compartidos (ver `mat`)
   }
 }
 
-// Materiales y geometrías compartidos (no se recrean en cada cuadro)
-const matTipo = COLORES_TIPO.map((c) => new THREE.MeshLambertMaterial({ color: c }));
-const matBorde = new THREE.LineBasicMaterial({ color: '#232a33', transparent: true, opacity: 0.55 });
-const matVacia = new THREE.MeshLambertMaterial({ color: C.vacia, transparent: true, opacity: 0.55 });
-const matMuerta = new THREE.MeshLambertMaterial({ color: C.muerta, transparent: true, opacity: 0.8 });
-const matCursor = new THREE.LineBasicMaterial({ color: C.cursor });
+// Materiales compartidos: se recrean al cambiar de tema.
+const mat = {};
+function construirMateriales() {
+  for (const m of Object.values(mat)) (Array.isArray(m) ? m : [m]).forEach((x) => x.dispose());
+  const osc = C.oscuro;
+  mat.tipo = COLORES_TIPO.map((c) => new THREE.MeshStandardMaterial({
+    color: c, roughness: 0.4, metalness: 0.1, emissive: c, emissiveIntensity: osc ? 0.2 : 0.05 }));
+  mat.borde = new THREE.LineBasicMaterial({ color: C.borde3d, transparent: true, opacity: osc ? 0.3 : 0.5 });
+  mat.vacia = new THREE.MeshStandardMaterial({ color: C.vacia, transparent: true, opacity: 0.6, roughness: 0.6 });
+  mat.muerta = new THREE.MeshStandardMaterial({
+    color: C.muerta, emissive: C.muerta, emissiveIntensity: 0.9, transparent: true, opacity: 0.88, roughness: 0.4 });
+  mat.cursor = new THREE.LineBasicMaterial({ color: C.cursor });
+  mat.cursorRelleno = new THREE.MeshBasicMaterial({ color: C.cursor, transparent: true, opacity: 0.16, depthWrite: false });
+  mat.suelo = new THREE.MeshStandardMaterial({ color: C.suelo, roughness: 0.85, metalness: 0.1 });
+  mat.neon = new THREE.LineBasicMaterial({ color: C.acento, transparent: true, opacity: osc ? 0.7 : 0.45 });
+  mat.calle = new THREE.MeshStandardMaterial({ color: C.calle, roughness: 0.95 });
+  mat.lote = new THREE.MeshStandardMaterial({ color: C.lote, roughness: 0.8 });
+  mat.parque = new THREE.MeshStandardMaterial({ color: C.parque, roughness: 0.9 });
+  mat.lane = new THREE.MeshBasicMaterial({ color: C.lane });
+  mat.tronco = new THREE.MeshStandardMaterial({ color: '#8a6a4b', roughness: 0.9 });
+  mat.copa = new THREE.MeshStandardMaterial({ color: '#3fd07a', emissive: '#1f8f4d', emissiveIntensity: osc ? 0.35 : 0.1, roughness: 0.6 });
+  mat.volumen = new THREE.MeshBasicMaterial({ color: C.acento2, transparent: true, opacity: osc ? 0.055 : 0.07, depthWrite: false });
+  mat.volBorde = new THREE.LineBasicMaterial({ color: C.acento2, transparent: true, opacity: osc ? 0.32 : 0.4 });
+}
+construirMateriales();
+ajustarLuces();
+
 const geoVacia = new THREE.BoxGeometry(0.26, 0.26, 0.26);
 const geoMuerta = new THREE.BoxGeometry(0.42, 0.42, 0.42);
 const geoCursor = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.04, 1.04, 1.04));
+const geoCursorRelleno = new THREE.BoxGeometry(1, 1, 1);
 const cacheGeo = new Map();
 function geoPieza(dx, dy, dz) {
   const k = `${dx},${dy},${dz}`;
@@ -108,46 +169,64 @@ function coords(i) {
   return [i % e.W, Math.floor(i / e.W) % e.L, Math.floor(i / (e.W * e.L))];
 }
 
-function dibujarBase() {
+function dibujarBase(reencuadrar = true) {
   const e = ui.esc;
   limpiar(gBase); limpiar(gVolumen); limpiar(gPiezas); limpiar(gMarcas);
   const calles = new Set(e.calles.map(([x, y]) => `${x},${y}`));
   const parques = new Set(e.parques.map(([x, y]) => `${x},${y}`));
 
-  const suelo = new THREE.Mesh(new THREE.BoxGeometry(e.W + 0.6, 0.08, e.L + 0.6),
-    new THREE.MeshLambertMaterial({ color: '#d4d9df' }));
-  suelo.position.y = -0.06; suelo.userData.propio = true;
-  gBase.add(suelo);
+  // Suelo con borde de neón y rejilla de referencia
+  const geoSuelo = new THREE.BoxGeometry(e.W + 0.8, 0.16, e.L + 0.8);
+  const suelo = new THREE.Mesh(geoSuelo, mat.suelo);
+  suelo.position.y = -0.1; suelo.receiveShadow = true; suelo.userData.propio = true;
+  const neon = new THREE.LineSegments(new THREE.EdgesGeometry(geoSuelo), mat.neon);
+  neon.position.copy(suelo.position); neon.userData.propio = true;
+  const tamRejilla = Math.ceil(Math.max(e.W, e.L) + 12);
+  const rejilla = new THREE.GridHelper(tamRejilla, tamRejilla, C.rejilla, C.rejilla);
+  rejilla.position.y = -0.19;
+  rejilla.material.transparent = true;
+  rejilla.material.opacity = C.oscuro ? 0.5 : 0.7;
+  rejilla.userData.propio = true;
+  gBase.add(suelo, neon, rejilla);
 
-  const geoLosa = new THREE.BoxGeometry(0.96, 0.04, 0.96);
-  const mCalle = new THREE.MeshLambertMaterial({ color: '#59626e' });
-  const mParque = new THREE.MeshLambertMaterial({ color: '#8fcd8c' });
-  const mLote = new THREE.MeshLambertMaterial({ color: '#f8f9fa' });
-  const mTronco = new THREE.MeshLambertMaterial({ color: '#8a6a4b' });
-  const mCopa = new THREE.MeshLambertMaterial({ color: '#3f9a4f' });
-  const geoTronco = new THREE.CylinderGeometry(0.05, 0.06, 0.3, 8);
-  const geoCopa = new THREE.SphereGeometry(0.24, 12, 10);
-  const mVol = new THREE.MeshBasicMaterial({ color: '#1f5fd6', transparent: true, opacity: 0.05, depthWrite: false });
-  const mVolBorde = new THREE.LineBasicMaterial({ color: '#1f5fd6', transparent: true, opacity: 0.16 });
+  const geoLosa = new THREE.BoxGeometry(0.96, 0.05, 0.96);
+  const geoTronco = new THREE.CylinderGeometry(0.05, 0.07, 0.3, 8);
+  const geoCopa = new THREE.ConeGeometry(0.27, 0.62, 10);
+  const geoCopaRedonda = new THREE.SphereGeometry(0.25, 14, 10);
+  const geoLinea = new THREE.BoxGeometry(0.46, 0.012, 0.07);
 
   for (let y = 0; y < e.L; y++) {
     for (let x = 0; x < e.W; x++) {
       const k = `${x},${y}`;
       const p = centroCelda(x, y, 0);
       const esCalle = calles.has(k), esParque = parques.has(k);
-      const losa = new THREE.Mesh(geoLosa, esCalle ? mCalle : esParque ? mParque : mLote);
+      const losa = new THREE.Mesh(geoLosa, esCalle ? mat.calle : esParque ? mat.parque : mat.lote);
       losa.position.set(p.x, 0, p.z);
+      losa.receiveShadow = true;
       gBase.add(losa);
+      if (esCalle) {   // línea de carril en la dirección de la calle
+        const horizontal = calles.has(`${x + 1},${y}`) || calles.has(`${x - 1},${y}`);
+        const vertical = calles.has(`${x},${y + 1}`) || calles.has(`${x},${y - 1}`);
+        if (horizontal || vertical) {
+          const l = new THREE.Mesh(geoLinea, mat.lane);
+          l.position.set(p.x, 0.032, p.z);
+          if (!horizontal) l.rotation.y = Math.PI / 2;
+          gBase.add(l);
+        }
+      }
       if (esParque) {
-        const tronco = new THREE.Mesh(geoTronco, mTronco); tronco.position.set(p.x, 0.17, p.z);
-        const copa = new THREE.Mesh(geoCopa, mCopa); copa.position.set(p.x, 0.45, p.z);
+        const redondo = (x * 7 + y * 13) % 2 === 0;
+        const tronco = new THREE.Mesh(geoTronco, mat.tronco); tronco.position.set(p.x, 0.18, p.z);
+        const copa = new THREE.Mesh(redondo ? geoCopaRedonda : geoCopa, mat.copa);
+        copa.position.set(p.x, redondo ? 0.52 : 0.62, p.z);
+        tronco.castShadow = copa.castShadow = true;
         gBase.add(tronco, copa);
       }
       const alto = e.altura_max[y][x];
       if (!esCalle && !esParque && alto > 0) {
         const geo = new THREE.BoxGeometry(0.98, alto, 0.98);
-        const caja = new THREE.Mesh(geo, mVol); caja.position.set(p.x, alto / 2, p.z);
-        const borde = new THREE.LineSegments(new THREE.EdgesGeometry(geo), mVolBorde);
+        const caja = new THREE.Mesh(geo, mat.volumen); caja.position.set(p.x, alto / 2, p.z);
+        const borde = new THREE.LineSegments(new THREE.EdgesGeometry(geo), mat.volBorde);
         borde.position.copy(caja.position);
         caja.userData.propio = borde.userData.propio = true;
         gVolumen.add(caja, borde);
@@ -156,10 +235,12 @@ function dibujarBase() {
   }
   gVolumen.visible = $('ver-volumen').checked;
 
-  const tam = Math.max(e.W, e.L, e.H * 1.6);
-  camara.position.set(tam * 1.1, tam * 1.2, tam * 1.55);
-  controles.target.set(0, e.H * 0.3, 0);
-  controles.update();
+  if (reencuadrar) {
+    const tam = Math.max(e.W, e.L, e.H * 1.6);
+    camara.position.set(tam * 1.1, tam * 1.2, tam * 1.55);
+    controles.target.set(0, e.H * 0.3, 0);
+    controles.update();
+  }
   dibujarLeyenda3d();
 }
 
@@ -167,29 +248,33 @@ function dibujarLeyenda3d() {
   const e = ui.esc;
   const items = e.tipos.map((t, i) => [COLORES_TIPO[i % COLORES_TIPO.length], `${t.nombre} ${t.dims.join('×')} <b>×${t.cantidad}</b>`]);
   items.push([C.vacia, 'espacio sin usar'], [C.muerta, 'celda muerta (h_DL)'], [C.cursor, 'celda que se decide'],
-    ['#59626e', 'calle'], ['#8fcd8c', 'parque']);
-  $('leyenda3d').innerHTML = items.map(([c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('');
+    [C.calle, 'calle'], [C.parque, 'parque']);
+  $('leyenda3d').innerHTML = items.map(([c, t]) => `<span><i style="background:${c};color:${c}"></i>${t}</span>`).join('');
 }
 
 // Dibuja el estado de un nodo: piezas del camino, celdas vacías, muertas y la siguiente celda a decidir.
+const pop = { malla: null, borde: null, t0: 0, ultimaId: -1 };   // animación de la última pieza colocada
 function dibujarNodo(n) {
   const e = ui.esc, r = ui.res;
   limpiar(gPiezas); limpiar(gMarcas);
+  pop.malla = null;
   if (!r || n < 0) return;
   const total = e.W * e.L * e.H;
   const decidida = celdasProhibidas().slice();
   const camino = caminoA(n);
-  let cerrado = false;
+  let cerrado = false, ultima = -1, mUlt = null, bUlt = null;
   for (const id of camino) {
     const [, cod, arg] = r.nodos[id];
     if (cod === 1) {
       const [t, x, y, z, dx, dy, dz] = e.colocaciones[arg];
       const g = geoPieza(dx, dy, dz);
-      const m = new THREE.Mesh(g.caja, matTipo[t % matTipo.length]);
+      const m = new THREE.Mesh(g.caja, mat.tipo[t % mat.tipo.length]);
       m.position.set(x + dx / 2 - e.W / 2, z + dz / 2, y + dy / 2 - e.L / 2);
-      const b = new THREE.LineSegments(g.bordes, matBorde);
+      m.castShadow = m.receiveShadow = true;
+      const b = new THREE.LineSegments(g.bordes, mat.borde);
       b.position.copy(m.position);
       gPiezas.add(m, b);
+      ultima = arg; mUlt = m; bUlt = b;
       for (let k = z; k < z + dz; k++) for (let j = y; j < y + dy; j++) for (let i = x; i < x + dx; i++)
         decidida[i + e.W * (j + e.L * k)] = 1;
     } else if (cod === 2) {
@@ -198,9 +283,13 @@ function dibujarNodo(n) {
       cerrado = true;
     }
   }
+  if (mUlt && ultima !== pop.ultimaId) {   // la pieza recién colocada "aparece" con un rebote
+    pop.malla = mUlt; pop.borde = bUlt; pop.t0 = performance.now();
+  }
+  pop.ultimaId = ultima;
   for (let i = 0; i < total; i++) {
     if (decidida[i] === 2 || (cerrado && decidida[i] === 0)) {
-      const m = new THREE.Mesh(geoVacia, matVacia);
+      const m = new THREE.Mesh(geoVacia, mat.vacia);
       m.position.copy(centroCelda(...coords(i)));
       gMarcas.add(m);
     }
@@ -209,16 +298,19 @@ function dibujarNodo(n) {
   if ($('ver-muertas').checked && r.muertas[n]) {
     const bits = bitsDesdeHex(r.muertas[n], total);
     for (let i = 0; i < total; i++) if (bits[i]) {
-      const m = new THREE.Mesh(geoMuerta, matMuerta);
+      const m = new THREE.Mesh(geoMuerta, mat.muerta);
       m.position.copy(centroCelda(...coords(i)));
       gMarcas.add(m);
     }
   }
   const siguiente = decidida.indexOf(0);
   if (siguiente >= 0) {
-    const cur = new THREE.LineSegments(geoCursor, matCursor);
-    cur.position.copy(centroCelda(...coords(siguiente)));
-    gMarcas.add(cur);
+    const pos = centroCelda(...coords(siguiente));
+    const cur = new THREE.LineSegments(geoCursor, mat.cursor);
+    const relleno = new THREE.Mesh(geoCursorRelleno, mat.cursorRelleno);
+    cur.position.copy(pos); relleno.position.copy(pos);
+    cur.userData.cursor = relleno.userData.cursor = true;
+    gMarcas.add(relleno, cur);
   }
 }
 
@@ -237,6 +329,40 @@ function bitsDesdeHex(hex, n) {
   return out;
 }
 
+// Pulso de las celdas muertas, el cursor y el rebote de la última pieza (solo decorativo).
+function animarEscena(t) {
+  const s = Math.sin(t / 260);
+  mat.muerta.emissiveIntensity = 0.75 + 0.55 * s;
+  mat.cursorRelleno.opacity = 0.16 + 0.1 * s;
+  const k = 1 + 0.035 * s;
+  for (const o of gMarcas.children) if (o.userData.cursor) o.scale.setScalar(k);
+  if (pop.malla) {
+    const u = Math.min(1, (performance.now() - pop.t0) / 380);
+    const c1 = 1.70158, c3 = c1 + 1;
+    const ease = 1 + c3 * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2);   // easeOutBack
+    const esc = 0.25 + 0.75 * ease;
+    pop.malla.scale.setScalar(esc); pop.borde.scale.setScalar(esc);
+    if (u >= 1) pop.malla = null;
+  }
+}
+
+// ------------------------------------------------------------------ tema claro / oscuro
+function aplicarTema(tema, guardar = true) {
+  document.documentElement.dataset.tema = tema;
+  if (guardar) { try { localStorage.setItem('tema', tema); } catch (e) { /* sin almacenamiento */ } }
+  leerColores();
+  construirMateriales();
+  ajustarLuces();
+  if (ui.esc) {
+    dibujarBase(false);
+    refrescar(true);
+    repintarArbol();
+  }
+}
+function alternarTema() {
+  aplicarTema(document.documentElement.dataset.tema === 'claro' ? 'oscuro' : 'claro');
+}
+
 // ------------------------------------------------------------------ animación de la traza
 const anim = {};
 function reiniciarAnimacion() {
@@ -246,7 +372,7 @@ function reiniciarAnimacion() {
     enFrontera: 0, expandidos: 0, descartados: 0, actual: -1, dibujado: -2, terminado: false,
     reproduciendo: false, tiempoAnim: 0, ultimoT: null, acumulado: 0, muestras: [], meta: false,
   });
-  $('btn-play').textContent = '▶';
+  $('btn-play').textContent = '▶'; $('btn-play').classList.remove('sonando');
   $('aviso').classList.add('oculto');
   if (r) prepararArbol();
   limpiarCanvas($('arbol')); limpiarCanvas($('arbol-capa'));
@@ -287,7 +413,7 @@ function finalizar() {
   if (anim.terminado) return;
   anim.terminado = true;
   anim.reproduciendo = false;
-  $('btn-play').textContent = '▶';
+  $('btn-play').textContent = '▶'; $('btn-play').classList.remove('sonando');
   anim.muestras.push([anim.i, anim.enFrontera, anim.expandidos]);
   const m = ui.res.metricas, aviso = $('aviso');
   if (anim.meta) {
@@ -328,6 +454,8 @@ function cuadro(t) {
     if (anim.i >= anim.total) finalizar();
     refrescar();
   }
+  controles.autoRotate = $('auto-rotar').checked;
+  animarEscena(t);
   renderer.render(escena, camara);
 }
 requestAnimationFrame(cuadro);
@@ -337,7 +465,8 @@ function reproducir(si) {
   if (anim.terminado && si) reiniciarAnimacion();
   anim.reproduciendo = si;
   anim.ultimoT = null;
-  $('btn-play').textContent = si ? 'Pausa' : '▶';
+  $('btn-play').textContent = si ? '❚❚' : '▶';
+  $('btn-play').classList.toggle('sonando', si);
 }
 
 function refrescar(forzar = false) {
@@ -381,7 +510,7 @@ function prepararArbol() {
     rango[v] = porNivel[prof[v]]++;
     for (let k = inicio[v + 1] - 1; k >= inicio[v]; k--) pila.push(hijos[k]);
   }
-  Object.assign(arbol, { prof, rango, porNivel, maxP, N, radio: N < 400 ? 3 : N < 4000 ? 2 : 1.2 });
+  Object.assign(arbol, { prof, rango, porNivel, maxP, N, radio: N < 400 ? 3.4 : N < 4000 ? 2.3 : 1.4 });
 }
 
 function posNodo(n, w, h) {
@@ -434,8 +563,8 @@ function dibujarGrafica() {
   const { ctx, w, h } = ajustarCanvas($('grafica'));
   ctx.clearRect(0, 0, w, h);
   const ms = anim.muestras || [];
-  const pad = { l: 8, r: 8, t: 18, b: 16 };
-  ctx.fillStyle = '#66707c'; ctx.font = '11px system-ui';
+  const pad = { l: 10, r: 10, t: 22, b: 20 };
+  ctx.fillStyle = C.tenue; ctx.font = '11px system-ui';
   if (!ui.res || ms.length < 2) {
     ctx.fillText('Aparece al reproducir la búsqueda', pad.l, h / 2);
     return;
@@ -443,17 +572,28 @@ function dibujarGrafica() {
   const maxY = Math.max(1, ...ms.map((m) => Math.max(m[1], m[2])));
   const X = (i) => pad.l + (i / anim.total) * (w - pad.l - pad.r);
   const Y = (v) => h - pad.b - (v / maxY) * (h - pad.t - pad.b);
-  ctx.strokeStyle = '#e3e7eb'; ctx.lineWidth = 1;
+  ctx.strokeStyle = C.arista; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
+  for (let k = 1; k <= 3; k++) {
+    const yy = pad.t + ((h - pad.t - pad.b) * k) / 4;
+    ctx.beginPath(); ctx.moveTo(pad.l, yy); ctx.lineTo(w - pad.r, yy); ctx.stroke();
+  }
+  ctx.setLineDash([]);
   ctx.beginPath(); ctx.moveTo(pad.l, h - pad.b); ctx.lineTo(w - pad.r, h - pad.b); ctx.stroke();
   for (const [k, color] of [[1, C.frontera], [2, C.expandido]]) {
-    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath();
+    ctx.beginPath();
     ms.forEach((m, j) => (j ? ctx.lineTo(X(m[0]), Y(m[k])) : ctx.moveTo(X(m[0]), Y(m[k]))));
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = 'round';
+    if (C.oscuro) { ctx.shadowColor = color; ctx.shadowBlur = 7; }
     ctx.stroke();
+    ctx.shadowBlur = 0;
+    const ult = ms[ms.length - 1];
+    ctx.lineTo(X(ult[0]), h - pad.b); ctx.lineTo(X(ms[0][0]), h - pad.b); ctx.closePath();
+    ctx.globalAlpha = 0.16; ctx.fillStyle = color; ctx.fill(); ctx.globalAlpha = 1;
   }
-  ctx.fillStyle = '#66707c';
-  ctx.fillText(`máx. ${fmt(maxY)}`, pad.l, 12);
+  ctx.fillStyle = C.tenue;
+  ctx.fillText(`máx. ${fmt(maxY)}`, pad.l, 13);
   ctx.textAlign = 'right';
-  ctx.fillText(`evento ${fmt(anim.i)} de ${fmt(anim.total)}`, w - pad.r, h - 3);
+  ctx.fillText(`evento ${fmt(anim.i)} de ${fmt(anim.total)}`, w - pad.r, h - 5);
   ctx.textAlign = 'left';
 }
 
@@ -468,18 +608,29 @@ function tarjetasBusqueda() {
   const m = ui.res.metricas, e = ui.esc;
   const garantia = !m.encontrado ? `No terminó (${MOTIVO[m.motivo]})`
     : m.optimo_garantizado ? 'Óptimo garantizado' : 'Solución, sin garantía de óptimo';
-  div.innerHTML = [
+  const apr = m.encontrado ? m.aprovechamiento : 0;
+  const hero = `<div class="hero">
+      <div class="centro">
+        <svg class="anillo" viewBox="0 0 84 84" style="--p:${apr}"><circle class="pista" cx="42" cy="42" r="36"/><circle class="valor" cx="42" cy="42" r="36"/></svg>
+        <div class="pct">${m.encontrado ? fmt(apr * 100, 0) + '%' : '—'}</div>
+      </div>
+      <div class="texto">
+        <div class="et">Aprovechamiento</div>
+        <div class="grande">${m.encontrado ? fmt(apr * 100, 1) + ' %' : 'sin solución'}</div>
+        <div class="peq">${m.encontrado ? `${m.volumen_colocado} de ${e.utilizables} celdas ocupadas` : MOTIVO[m.motivo]}</div>
+      </div>
+    </div>`;
+  div.innerHTML = hero + [
     tarjeta('Tiempo de búsqueda', `${fmt(m.tiempo_ms, 1)} ms`, 'destacada'),
     tarjeta('Con registro de traza', `${fmt(ui.res.tiempo_con_traza_ms, 1)} ms`),
-    tarjeta('Aprovechamiento', m.encontrado ? `${fmt(m.aprovechamiento * 100, 1)} %` : '—', 'destacada'),
     tarjeta('Costo (celdas sin usar)', fmt(m.costo)),
-    tarjeta('Volumen colocado', m.encontrado ? `${m.volumen_colocado} / ${e.utilizables}` : '—'),
     tarjeta('Profundidad (pasos)', fmt(m.profundidad)),
-    tarjeta('Nodos expandidos', fmt(m.expandidos)),
+    tarjeta('Nodos expandidos', fmt(m.expandidos), 'destacada'),
     tarjeta('Nodos generados', fmt(m.generados)),
     tarjeta('Frontera máxima', fmt(m.max_frontera)),
     tarjeta('Ramificación efectiva b*', fmt(m.b_efectivo, 3)),
-    tarjeta(`${NOMBRE_ALG[m.algoritmo]} · ${NOMBRE_H[m.heuristica]}`, garantia, 'ancha'),
+    tarjeta(`${NOMBRE_ALG[m.algoritmo]} · ${NOMBRE_H[m.heuristica]}`, garantia,
+      `ancha garantia ${m.encontrado ? (m.optimo_garantizado ? 'ok' : '') : 'mal'}`),
   ].join('');
 }
 
@@ -493,23 +644,39 @@ function valorF(g, h) {
   }
 }
 
+// Volumen (en celdas) de las piezas colocadas en el camino hasta el nodo n
+function volumenEn(n) {
+  let v = 0;
+  for (const id of caminoA(n)) {
+    const [, cod, arg] = ui.res.nodos[id];
+    if (cod === 1) { const c = ui.esc.colocaciones[arg]; v += c[4] * c[5] * c[6]; }
+  }
+  return v;
+}
+
 function tarjetasAnimacion() {
   const div = $('tarjetas-animacion');
   if (!ui.res) { div.innerHTML = ''; return; }
   const n = anim.actual >= 0 ? anim.actual : 0;
   const [, , , g, h] = ui.res.nodos[n];
+  const vol = volumenEn(n), util = ui.esc.utilizables;
+  const pct = util ? Math.min(100, (100 * vol) / util) : 0;
   div.innerHTML = [
     tarjeta('Tiempo de animación', `${fmt(anim.tiempoAnim / 1000, 1)} s`),
     tarjeta('Eventos reproducidos', `${fmt((100 * anim.i) / Math.max(anim.total, 1), 0)} %`),
     tarjeta('Expandidos (mostrados)', fmt(anim.expandidos)),
     tarjeta('En frontera ahora', fmt(anim.enFrontera)),
-    tarjeta(`Nodo #${fmt(n)}`, `g = ${g} · h = ${h} · f = ${fmt(valorF(g, h), 1)}`, 'ancha'),
+    `<div class="tarjeta ancha"><div class="et">Espacio ocupado en este estado</div>
+       <div class="val">${vol} / ${util} <small style="font-weight:500;color:var(--tenue)">celdas · ${fmt(pct, 0)} %</small></div>
+       <div class="barra"><i style="width:${pct}%"></i></div></div>`,
+    tarjeta(`Nodo #${fmt(n)}`, `g = ${g} · h = ${h} · f = ${fmt(valorF(g, h), 1)}`, 'ancha nodo'),
   ].join('');
 }
 
 function cinta() {
   const el = $('estado-busqueda');
   if (!ui.res) {
+    el.className = 'cinta';
     el.innerHTML = ui.esc ? `Escenario listo: <b>${ui.esc.utilizables}</b> celdas utilizables. Elige un algoritmo y presiona <b>Buscar</b>.`
       : 'Carga un escenario y presiona <b>Buscar</b>.';
     return;
@@ -518,10 +685,13 @@ function cinta() {
   const piezas = caminoA(n).filter((id) => ui.res.nodos[id][1] === 1).length;
   if (anim.terminado && anim.meta) {
     const m = ui.res.metricas;
+    el.className = 'cinta lista';
     el.innerHTML = `<b>Solución final:</b> ${piezas} módulos · ${fmt(m.aprovechamiento * 100, 1)} % aprovechado · ${m.costo} celdas sin usar · ${fmt(m.expandidos)} nodos expandidos`;
   } else if (anim.terminado) {
+    el.className = 'cinta fallo';
     el.innerHTML = `<b>Sin solución</b> dentro del límite (${MOTIVO[ui.res.metricas.motivo]}). Se muestra el último estado expandido.`;
   } else {
+    el.className = 'cinta' + (anim.reproduciendo ? ' activa' : '');
     el.innerHTML = `Expandiendo nodo <b>#${fmt(n)}</b> · profundidad ${arbol.prof ? arbol.prof[n] : 0} · ${piezas} módulos colocados`;
   }
 }
@@ -592,12 +762,19 @@ async function comparar() {
       tiempo_ms: Math.min(...ok.map((f) => f.tiempo_ms)),
       expandidos: Math.min(...ok.map((f) => f.expandidos)),
     };
-    const celda = (f, k, txt) => `<td class="${f.encontrado && f[k] === mejor[k] ? 'mejor' : ''}">${txt}</td>`;
+    const maximo = {
+      tiempo_ms: Math.max(...ok.map((f) => f.tiempo_ms)),
+      expandidos: Math.max(...ok.map((f) => f.expandidos)),
+      costo: Math.max(...ok.map((f) => f.costo)),
+    };
+    const rel = (v, mx) => `${Math.round((100 * Math.log1p(v)) / Math.log1p(Math.max(mx, 1)))}%`;
+    const celda = (f, k, txt) => `<td class="barra ${f.encontrado && f[k] === mejor[k] ? 'mejor' : ''}"
+      style="--w:${f.encontrado ? rel(f[k], maximo[k]) : '0%'}">${txt}</td>`;
     $('comparar-escenario').textContent = d.escenario;
     $('tabla-comparar').innerHTML = `<tr><th>Algoritmo</th><th>Heurística</th><th>Resultado</th><th>Costo</th>
       <th>Aprovech.</th><th>Tiempo (ms)</th><th>Expandidos</th><th>Generados</th><th>Frontera máx.</th><th>b*</th></tr>` +
-      filas.map((f) => `<tr><td>${NOMBRE_ALG[f.algoritmo]}</td><td>${NOMBRE_H[f.heuristica]}</td>
-        <td>${f.encontrado ? (f.optimo_garantizado ? 'óptimo' : 'solución') : MOTIVO[f.motivo]}</td>
+      filas.map((f) => `<tr><td><span class="chip" style="background:${COLOR_ALG[f.algoritmo]};box-shadow:0 0 8px ${COLOR_ALG[f.algoritmo]}"></span>${NOMBRE_ALG[f.algoritmo]}</td><td>${NOMBRE_H[f.heuristica]}</td>
+        <td class="${f.encontrado ? 'estado-ok' : 'estado-mal'}">${f.encontrado ? (f.optimo_garantizado ? 'óptimo' : 'solución') : MOTIVO[f.motivo]}</td>
         ${celda(f, 'costo', fmt(f.costo))}<td>${f.encontrado ? fmt(f.aprovechamiento * 100, 1) + ' %' : '—'}</td>
         ${celda(f, 'tiempo_ms', fmt(f.tiempo_ms, 1))}${celda(f, 'expandidos', fmt(f.expandidos))}
         <td>${fmt(f.generados)}</td><td>${fmt(f.max_frontera)}</td><td>${fmt(f.b_efectivo, 3)}</td></tr>`).join('');
@@ -649,14 +826,17 @@ document.addEventListener('keydown', (ev) => {
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
   if (ev.code === 'Space') { ev.preventDefault(); reproducir(!anim.reproduciendo); }
   if (ev.code === 'ArrowRight') { ev.preventDefault(); reproducir(false); avanzar('expandir'); }
+  if (ev.code === 'KeyT') alternarTema();
 });
-window.addEventListener('resize', () => {   // los canvas se redibujan a su nuevo tamaño
+function repintarArbol() {   // vuelve a dibujar el árbol (cambio de tamaño o de tema)
   if (!ui.res) return;
   const est = anim.est;
   limpiarCanvas($('arbol'));
-  for (let n = 0; n < est.length; n++) if (est[n]) pintarNodo(n);
+  for (let n = 0; n < est.length; n++) if (est[n]) pintarNodo(n, true);
   refrescar();
-});
+}
+window.addEventListener('resize', repintarArbol);
+$('btn-tema').onclick = alternarTema;
 
 // ------------------------------------------------------------------ inicio
 (async function iniciar() {
