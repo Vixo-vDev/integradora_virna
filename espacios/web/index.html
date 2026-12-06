@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aprovechamiento de espacio urbano · búsqueda informada</title>
+<link rel="stylesheet" href="estilos.css">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.min.js" } }
+</script>
+</head>
+<body>
+<header>
+  <div class="marca">
+    <h1>Aprovechamiento de espacio urbano</h1>
+    <span class="sub">Búsqueda con restricciones · A* con h<sub>DL</sub></span>
+  </div>
+  <div id="nombre-escenario" class="escenario-actual">—</div>
+</header>
+
+<main>
+  <!-- ================= Controles ================= -->
+  <aside id="controles">
+    <section>
+      <h2>Escenario</h2>
+      <div class="pestanas" role="tablist">
+        <button class="pestana activa" data-origen="generar">Generar</button>
+        <button class="pestana" data-origen="archivo">Archivo</button>
+        <button class="pestana" data-origen="subir">Subir JSON</button>
+      </div>
+      <div class="origen" data-origen="generar">
+        <label>Nivel
+          <select id="nivel"></select>
+        </label>
+        <label>Semilla
+          <input id="semilla" type="number" min="0" value="0">
+        </label>
+      </div>
+      <div class="origen oculto" data-origen="archivo">
+        <label>Archivo en <code>escenarios/</code>
+          <select id="archivo"></select>
+        </label>
+      </div>
+      <div class="origen oculto" data-origen="subir">
+        <label>Archivo JSON
+          <input id="subir" type="file" accept=".json,application/json">
+        </label>
+      </div>
+      <div class="fila-botones">
+        <button id="btn-cargar">Cargar</button>
+        <button id="btn-descargar" class="secundario" title="Descargar el escenario actual como JSON">Descargar</button>
+      </div>
+      <dl id="info-escenario" class="info"></dl>
+    </section>
+
+    <section>
+      <h2>Algoritmo</h2>
+      <label>Algoritmo
+        <select id="algoritmo">
+          <option value="astar">A* (propuesta con h_DL)</option>
+          <option value="ucs">UCS (costo uniforme)</option>
+          <option value="greedy">Greedy best-first</option>
+          <option value="wastar">Weighted A*</option>
+          <option value="blf">Bottom-Left-Fill (voraz)</option>
+        </select>
+      </label>
+      <label id="campo-heuristica">Heurística
+        <select id="heuristica">
+          <option value="dl">h_DL (celdas muertas + mochila)</option>
+          <option value="mochila">Solo mochila</option>
+          <option value="cero">h = 0</option>
+        </select>
+      </label>
+      <label id="campo-w" class="oculto">Peso w
+        <input id="w" type="number" min="1" max="5" step="0.1" value="1.5">
+      </label>
+      <div class="dos">
+        <label>Máx. nodos
+          <input id="max-nodos" type="number" min="100" step="1000" value="50000">
+        </label>
+        <label>Límite (s)
+          <input id="limite-s" type="number" min="1" step="1" value="20">
+        </label>
+      </div>
+      <div class="fila-botones">
+        <button id="btn-buscar" class="primario">Buscar</button>
+        <button id="btn-comparar" class="secundario" title="Corre los 6 algoritmos sin animación y muestra una tabla">Comparar</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Animación</h2>
+      <div class="reproductor">
+        <button id="btn-reiniciar" title="Volver al inicio">Inicio</button>
+        <button id="btn-play" title="Reproducir / pausar (espacio)">▶</button>
+        <button id="btn-paso" title="Siguiente expansión (→)">Paso</button>
+        <button id="btn-final" title="Ir al final">Final</button>
+      </div>
+      <label>Velocidad: <span id="vel-texto">60</span> eventos/s
+        <input id="velocidad" type="range" min="0" max="100" value="60">
+      </label>
+      <label class="check"><input id="ver-muertas" type="checkbox" checked> Mostrar celdas muertas</label>
+      <label class="check"><input id="ver-volumen" type="checkbox" checked> Mostrar volumen construible</label>
+    </section>
+  </aside>
+
+  <!-- ================= Vista 3D ================= -->
+  <section id="vista">
+    <div id="lienzo3d"></div>
+    <div id="estado-busqueda" class="cinta">Carga un escenario y presiona <b>Buscar</b>.</div>
+    <div id="aviso" class="aviso oculto"></div>
+    <div class="leyenda" id="leyenda3d"></div>
+    <div class="panel-arbol">
+      <h2>Árbol de búsqueda <small>profundidad →</small></h2>
+      <div class="arbol">
+        <canvas id="arbol" width="340" height="190"></canvas>
+        <canvas id="arbol-capa" width="340" height="190"></canvas>
+      </div>
+      <div class="mini-leyenda">
+        <span class="c-frontera"></span>por revisar
+        <span class="c-expandido"></span>revisado
+        <span class="c-descartado"></span>descartado
+        <span class="c-solucion"></span>solución
+      </div>
+    </div>
+    <div id="cargando" class="cargando oculto"><div class="girador"></div><span>Buscando…</span></div>
+  </section>
+
+  <!-- ================= Métricas ================= -->
+  <aside id="metricas">
+    <section>
+      <h2>Búsqueda <small>medida sin animación</small></h2>
+      <div class="tarjetas" id="tarjetas-busqueda"></div>
+    </section>
+    <section>
+      <h2>Animación <small>reloj propio</small></h2>
+      <div class="tarjetas" id="tarjetas-animacion"></div>
+    </section>
+    <section>
+      <h2>Frontera y expandidos</h2>
+      <canvas id="grafica" width="320" height="150"></canvas>
+      <div class="mini-leyenda"><span class="c-frontera"></span>en frontera <span class="c-expandido"></span>expandidos</div>
+    </section>
+  </aside>
+</main>
+
+<!-- ================= Comparación ================= -->
+<div id="modal-comparar" class="modal oculto">
+  <div class="modal-caja">
+    <div class="modal-titulo">
+      <h2>Comparación en <span id="comparar-escenario"></span></h2>
+      <button id="btn-cerrar-comparar" class="secundario">Cerrar</button>
+    </div>
+    <p class="nota">Una corrida por algoritmo, sin animación. Verde = mejor valor de la columna.</p>
+    <table id="tabla-comparar"></table>
+  </div>
+</div>
+
+<div id="toast" class="toast oculto"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

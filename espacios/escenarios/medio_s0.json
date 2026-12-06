@@ -1,0 +1,154 @@
+{
+ "nombre": "medio (semilla 0)",
+ "W": 6,
+ "L": 5,
+ "H": 2,
+ "calles": [
+  [
+   0,
+   0
+  ],
+  [
+   1,
+   0
+  ],
+  [
+   2,
+   0
+  ],
+  [
+   3,
+   0
+  ],
+  [
+   4,
+   0
+  ],
+  [
+   5,
+   0
+  ],
+  [
+   0,
+   4
+  ],
+  [
+   1,
+   4
+  ],
+  [
+   2,
+   4
+  ],
+  [
+   3,
+   4
+  ],
+  [
+   4,
+   4
+  ],
+  [
+   5,
+   4
+  ]
+ ],
+ "parques": [
+  [
+   2,
+   1
+  ],
+  [
+   0,
+   2
+  ]
+ ],
+ "altura_max": [
+  [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ],
+  [
+   2,
+   1,
+   2,
+   2,
+   2,
+   2
+  ],
+  [
+   1,
+   1,
+   2,
+   2,
+   1,
+   2
+  ],
+  [
+   2,
+   2,
+   1,
+   2,
+   1,
+   1
+  ],
+  [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ]
+ ],
+ "piezas": [
+  {
+   "nombre": "vivienda",
+   "dims": [
+    2,
+    2,
+    1
+   ],
+   "cantidad": 3,
+   "rotable": false
+  },
+  {
+   "nombre": "comercio",
+   "dims": [
+    3,
+    2,
+    1
+   ],
+   "cantidad": 2,
+   "rotable": true
+  },
+  {
+   "nombre": "local",
+   "dims": [
+    2,
+    1,
+    1
+   ],
+   "cantidad": 4,
+   "rotable": true
+  },
+  {
+   "nombre": "torre",
+   "dims": [
+    1,
+    1,
+    2
+   ],
+   "cantidad": 2,
+   "rotable": false
+  }
+ ],
+ "soporte": true,
+ "acceso_calle": true,
+ "nivel": "medio",
+ "semilla": 0
+}
